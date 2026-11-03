@@ -2127,17 +2127,23 @@ function Get-InstallerFailureHint {
     if ($content -match '(?i)unable to contact the Liongard server with the URL and credentials provided') {
         $hints.Add('The Liongard MSI could not validate registration against the Liongard API endpoint.') | Out-Null
     }
-    if ($content -match '(?i)\bPROXYURL\s*=\s*(?<proxy>[^\r\n]+)') {
-        $proxyValue = $Matches['proxy'].Trim().Trim('"')
-        if (-not [string]::IsNullOrWhiteSpace($proxyValue)) {
-            $maskedProxy = if ($proxyValue -match '^(?<scheme>https?://)(?<user>[^:/@]+)(:(?<pass>[^@]*))?@(?<host>.+)$') {
-                "{0}{1}:****@{2}" -f $Matches['scheme'], $Matches['user'], $Matches['host']
-            }
-            else {
-                $proxyValue
-            }
-            $hints.Add("MSI runtime proxy value: $maskedProxy") | Out-Null
+    # Take only the value: the quoted string, or the token up to the next space. The
+    # installer is always passed ProxyUrl="" followed by other arguments on the same line,
+    # so matching to the end of the line reported LiongardEnvironment=... as the proxy, and
+    # would print any argument that follows it. Use the first non-empty value in the log.
+    $proxyValue = $null
+    foreach ($proxyMatch in [regex]::Matches($content, '(?i)\bPROXYURL\s*=\s*(?:"(?<proxy>[^"]*)"|(?<proxy>[^\s"]+))')) {
+        $candidate = $proxyMatch.Groups['proxy'].Value.Trim()
+        if (-not [string]::IsNullOrWhiteSpace($candidate)) { $proxyValue = $candidate; break }
+    }
+    if ($proxyValue) {
+        $maskedProxy = if ($proxyValue -match '^(?<scheme>https?://)(?<user>[^:/@]+)(:(?<pass>[^@]*))?@(?<host>.+)$') {
+            "{0}{1}:****@{2}" -f $Matches['scheme'], $Matches['user'], $Matches['host']
         }
+        else {
+            $proxyValue
+        }
+        $hints.Add("MSI runtime proxy value: $maskedProxy") | Out-Null
     }
     if ($content -match '(?i)\bRebootPending\s*=\s*1\b' -or $content -match '(?i)\bMsiSystemRebootPending\s*=\s*1\b') {
         $hints.Add('A pending reboot was detected during installation. This was not the primary failure in this run, but it can interfere with future installer attempts.') | Out-Null
